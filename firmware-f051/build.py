@@ -5,7 +5,7 @@ lib=Path(os.getenv('IRREMOTE_SRC','../deps/irremote/src')).resolve()
 out=Path('build'); out.mkdir(exist_ok=True)
 tools=Path(os.getenv('ARMCLANG_BIN',r'E:\STM\KEIL 5.27\ARM\ARMCLANG\bin'))
 cmsis=Path('../deps')
-protocols='HAIER_AC HAIER_AC_YRW02 HAIER_AC160 HAIER_AC176 GREE MIDEA COOLIX TCL112AC KELVINATOR DAIKIN DAIKIN152 PANASONIC_AC COOLIX48'.split()
+protocols='HAIER_AC HAIER_AC_YRW02 HAIER_AC160 HAIER_AC176 GREE MIDEA COOLIX TCL112AC KELVINATOR DAIKIN DAIKIN152 PANASONIC_AC ELECTRA_AC KELON KELON168 TCL96AC TEKNOPOINT COOLIX48'.split()
 def src(name): return (lib/(name+'.cpp')).read_text(encoding='utf-8')
 def methods(source,regex):
     found=[]
@@ -20,18 +20,19 @@ def methods(source,regex):
 def emit(name,data):
     target=out/(name+'.cpp');target.write_text(data,encoding='utf-8');return target
 files=[]
-brands='Haier Gree Midea Coolix Tcl Kelvinator Daikin Panasonic'.split()
+brands='Haier Gree Midea Coolix Tcl Kelvinator Daikin Panasonic Electra Kelon'.split()
 headers=''.join('#include "ir_'+b+'.h"\n' for b in brands)
 for b in brands:
     s=src('ir_'+b).replace('repeat - (getSwingVStep() && repeat > 0) ? 1 : 0','repeat - ((getSwingVStep() && repeat > 0) ? 1 : 0)')
     s=re.sub(r'^String [^;{}]*::toString\([^{}]*\{.*?^\}', '',s,flags=re.M|re.S)
     files.append(emit(b,s))
-ac=methods(src('IRac'),r'void IRac::(?:haier|haierYrwo2|haier160|haier176|gree|coolix|tcl112|midea|kelvinator|daikin|daikin152|panasonic)')
+ac=methods(src('IRac'),r'void IRac::(?:haier|haierYrwo2|haier160|haier176|gree|coolix|tcl112|midea|kelvinator|daikin|daikin152|panasonic|electra|kelon)')
 def prepare_ac(function):
     name=re.search(r'IRac::(\w+)',function)[1]
     hooks={'haier':'ac->setCommand(haier_command);','haierYrwo2':'ac->setButton(haier_button);','haier160':'ac->setButton(haier_button);','haier176':'ac->setButton(haier_button);','gree':'ac->setTimer(native_minutes);','tcl112':'ac->setOnTimer(native_on?native_minutes:0); ac->setOffTimer(native_on?0:native_minutes);'}
     return function.replace('ac->send();',hooks.get(name,'')+'\n  ac->send();')
 ac=[prepare_ac(f) for f in ac]
+files.append(emit('teknopoint',src('ir_Teknopoint')))
 files.append(emit('encoders',headers+'static unsigned haier_command,haier_button,native_minutes,native_on;\n'+'\n'.join(ac).replace('void IRac::','static void ')+ '\n' +Path('dispatch.inc').read_text()))
 base,ns=src('IRutils').split('namespace irutils {',1)
 pattern=r'(?:void|uint\d+_t|bool|float) (?:reverseBits|sumBytes|sumNibbles|xorBytes|invertBits|countBits|celsiusToFahrenheit|fahrenheitToCelsius|getBit|setBit|setBits|uint8ToBcd|bcdToUint8)'

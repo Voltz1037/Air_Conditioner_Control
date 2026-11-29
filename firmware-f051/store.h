@@ -4,6 +4,7 @@ typedef struct {
     uint8_t current, timer_pending;
     uint16_t identity[4], next_identity;
     Device dev[4];
+    uint8_t backlight_enabled;
 } Config;
 bool store_init(void);
 bool config_load(Config *c);

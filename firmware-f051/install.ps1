@@ -20,7 +20,7 @@ try {
  $serial.Write('V');Start-Sleep -Milliseconds 180
  $result=$serial.ReadExisting()
  $result | Set-Content -Encoding utf8 boot.log
- if($result -notmatch 'AC-F051/1 dev=' -or $result -notmatch 'JEDEC=C84014'){throw "Boot check failed: $result"}
+ if($result -notmatch 'AC-F051/1\.2 dev=' -or $result -notmatch 'JEDEC=C84014'){throw "Boot check failed: $result"}
  $serial.Write('N');$result
  "Verified image and application. Logs in $work"
 } finally {$serial.Dispose();Pop-Location}

@@ -1,4 +1,6 @@
 #include "app.h"
+#include "catalog.h"
+#include "recorded.inc"
 extern "C" void send_device(Device d, Device prev) {
     const bool on = d.on;
     native_minutes = d.ac_timer_minutes;
@@ -64,14 +66,22 @@ extern "C" void send_device(Device d, Device prev) {
         haier160(&a, on, m, true, d.temp, f, v, t, q, b, c, l, prev.extras & LIGHT, s);
         break;
     }
+    case HAIER176_B:
     case 3: {
         IRHaierAC176 a(0);
-        haier176(&a, V9014557_A, on, m, true, d.temp, f, v, h, t, q, b, s);
+        haier176(&a, d.proto == HAIER176_B ? V9014557_B : V9014557_A, on, m, true, d.temp, f, v, h,
+                 t, q, b, s);
         break;
     }
+    case GREE_YBOFB:
+    case GREE_YX1FSF:
     case 4: {
         IRGreeAC a(0);
-        gree(&a, YAW1F, on, m, true, d.temp, f, v, h, false, t, e, l, c, s);
+        gree(&a,
+             d.proto == GREE_YBOFB    ? YBOFB
+             : d.proto == GREE_YX1FSF ? YX1FSF
+                                      : YAW1F,
+             on, m, true, d.temp, f, v, h, false, t, e, l, c, s);
         break;
     }
     case 5: {
@@ -106,6 +116,75 @@ extern "C" void send_device(Device d, Device prev) {
     case 10: {
         IRDaikin152 a(0);
         daikin152(&a, on, m, d.temp, f, v, q, t, e);
+        break;
+    }
+    case AUX_ELECTRA: {
+        IRElectraAc a(0);
+        electra(&a, on, m, d.temp, kNoTempValue, f, v, h, false, q, t, (bits ^ prev.extras) & LIGHT,
+                c);
+        break;
+    }
+    case KELON48_ID: {
+        IRKelonAc a(0);
+        kelon(&a, on != prev.on, m, 0, d.temp, f, d.swing != prev.swing, t, s);
+        break;
+    }
+    case KELON168_ID: {
+        IRKelon168Ac a(0);
+        a.setModel(DG11R201);
+        a.setPower(on);
+        a.setMode(a.convertMode(m));
+        a.setTemp(d.temp);
+        a.setFan(a.convertFan(f));
+        a.setSwing(d.swing);
+        a.setSleep(d.sleep);
+        a.setLight(l);
+        a.setSuper(t);
+        unsigned cmd = kKelon168CommandPower;
+        if (on == prev.on) {
+            if (d.temp != prev.temp)
+                cmd = kKelon168CommandTemp;
+            else if (d.mode != prev.mode)
+                cmd = kKelon168CommandMode;
+            else if (d.fan != prev.fan)
+                cmd = kKelon168CommandFanSpeed;
+            else if (d.swing != prev.swing)
+                cmd = kKelon168CommandSwing;
+            else if (d.sleep != prev.sleep)
+                cmd = kKelon168CommandSleep;
+            else if ((bits ^ prev.extras) & LIGHT)
+                cmd = kKelon168CommandLight;
+            else if ((bits ^ prev.extras) & TURBO)
+                cmd = kKelon168CommandSuper;
+        }
+        a.setCommand(cmd);
+        auto raw = a.getRaw(false);
+        if (on == prev.on)
+            raw[2] &= ~4u; // bit 2 is a power-button event
+        a.send();
+        break;
+    }
+    case MI96_ID:
+        send_mi96(d);
+        break;
+    case HUALING112_ID:
+        send_hualing(d);
+        break;
+    case TCL_GZ_ID: {
+        IRTcl112Ac a(0);
+        a.setModel(GZ055BE1);
+        a.setPower(on);
+        a.setMode(a.convertMode(m));
+        a.setTemp(d.temp);
+        a.setFan(a.convertFan(f));
+        a.setSwingVertical(a.convertSwingV(v));
+        a.setSwingHorizontal(h != stdAc::swingh_t::kOff);
+        a.setTurbo(t);
+        a.setLight(l);
+        a.setEcono(e);
+        a.setHealth(b);
+        IRsend sender(0);
+        sender.sendTeknopoint(a.getRaw());
         break;
     }
     case 11: {

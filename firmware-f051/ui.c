@@ -1,4 +1,5 @@
 #include "store.h"
+#include "catalog.h"
 #include <string.h>
 #include <stdio.h>
 #include "glyphs.h"
@@ -15,7 +16,8 @@ enum Page {
     CONFIRM_SAVE,
     DELETE_SCENE,
     DELETE_DEVICE,
-    TIMERS
+    TIMERS,
+    PROFILES
 };
 extern Device decoded_state;
 extern int identify(const Wave *, Wave *);
@@ -24,13 +26,34 @@ static enum Page page;
 static Config cfg;
 static Wave wave, second;
 static unsigned index_, slot, target, option, timer_choice, owner_device;
-static uint32_t timer_left, light_from, last_action;
-static bool timer_on, lit, powered, debug, dirty;
+static uint32_t timer_left, last_action;
+static bool timer_on, powered, debug, dirty;
 static const char *notice;
 static unsigned notice_at;
-static const char *brands[] = {"海尔 AC",    "海尔 YRW02", "海尔 160",    "海尔 176",
-                               "格力 YAW1F", "美的 48",    "酷冷 COOLIX", "TCL 112",
-                               "Kelvinator", "大金 280",   "大金 152",    "松下 RKR"};
+static const char *const profiles[PROFILE_COUNT] = {
+    "海尔 AC",     "海尔 YRW02",   "海尔 160",    "海尔 176A",    "格力 YAW1F", "美的 48",
+    "美的 COOLIX", "TCL 112",      "格力 YAP0F8", "大金 280",     "大金 152",   "松下 RKR",
+    "格力 YBOFB",  "格力 YX1FSF",  "海尔 176B",   "奥克斯 YKR-T", "科龙 48",    "海信/科龙 168",
+    "F3C1/TCL96",  "华凌 JNV/112", "TCL GZ055",   "长虹 学习"};
+typedef struct {
+    const char *name;
+    uint8_t count, codes[5];
+} Brand;
+static const Brand menu_brands[] = {
+    {"格力", 4, {GREE_ID, GREE_YBOFB, GREE_YX1FSF, KELVINATOR_ID}},
+    {"美的", 2, {MIDEA_ID, COOLIX_ID}},
+    {"小米/米家", 1, {MI96_ID}},
+    {"华凌", 1, {HUALING112_ID}},
+    {"海尔", 5, {HAIER72_ID, HAIER_YRW_ID, HAIER160_ID, HAIER176_ID, HAIER176_B}},
+    {"奥克斯", 1, {AUX_ELECTRA}},
+    {"海信", 1, {KELON168_ID}},
+    {"TCL", 3, {TCL112_ID, TCL_GZ_ID, MI96_ID}},
+    {"科龙", 2, {KELON48_ID, KELON168_ID}},
+    {"长虹", 1, {CHANGHONG_LEARN}},
+    {"大金", 2, {DAIKIN_ID, DAIKIN152_ID}},
+    {"松下", 1, {PANASONIC_ID}}};
+static unsigned brand_index;
+static unsigned selected_id(void) { return menu_brands[brand_index].codes[index_]; }
 static const char *rooms[] = {"卧室", "客厅", "书房", "客房"};
 static const char *modes[] = {"自动", "制冷", "制热", "除湿", "送风"};
 static const char *fans[] = {"自动", "低", "中", "高"};
@@ -38,10 +61,12 @@ static const char *angles[] = {"关", "自动", "上", "中", "下"};
 static bool native_timer;
 static const unsigned native_steps[] = {0, 1, 2, 3, 4, 6, 8, 12};
 static unsigned timer_mins(void) {
-    return native_steps[timer_choice] * (cfg.dev[cfg.current].proto == 4 ? 30 : 20);
+    return native_steps[timer_choice] *
+           (protocol_family(cfg.dev[cfg.current].proto) == GREE_ID ? 30 : 20);
 }
 static const char *opts[] = {"强劲", "静音", "灯光", "节能", "健康", "清洁", "左右摆风"};
-static const uint8_t capabilities[] = {16, 83, 55, 83, 109, 47, 37, 95, 119, 107, 11, 83};
+static const uint8_t capabilities[PROFILE_COUNT] = {16, 83,  55,  83, 109, 47, 37, 95, 119, 107, 11,
+                                                    83, 109, 109, 83, 103, 1,  5,  0,  0,   93,  0};
 static const unsigned minutes[] = {0, 1, 5, 10, 30, 60, 120, 240};
 static const char *menus[] = {"设备档案", "匹配协议", "附加功能", "删除档案", "删除场景"};
 static Device *device(void) { return &cfg.dev[cfg.current]; }
@@ -75,6 +100,7 @@ static void activate(void) {
         powered = true;
         dirty = true;
     }
+    backlight(cfg.backlight_enabled);
     last_action = micros();
 }
 static void label(char *b, unsigned size, const char *fmt, const char *a, unsigned n) {
@@ -118,7 +144,13 @@ static void draw(void) {
     unsigned own;
     switch (page) {
     case HOME:
-        snprintf(a, sizeof a, "%s %s", rooms[cfg.current], brands[v.proto]);
+        if (v.proto == CHANGHONG_LEARN) {
+            strcpy(a, rooms[cfg.current]);
+            strcpy(b, "长虹 学习档案");
+            strcpy(c, "学习录制 场景回放");
+            break;
+        }
+        snprintf(a, sizeof a, "%s %s", rooms[cfg.current], profiles[v.proto]);
         snprintf(b, sizeof b, "%s %u C %s", v.on ? "开机" : "关机", v.temp, modes[v.mode]);
         snprintf(c, sizeof c, "风速%s 摆风%s", fans[v.fan], angles[v.swing]);
         d = v.sleep ? "睡眠开" : "菜单设置 学习录入";
@@ -135,12 +167,19 @@ static void draw(void) {
     case DEVICES:
         strcpy(a, "设备档案");
         strcpy(b, rooms[target]);
-        strcpy(c, cfg.dev[target].valid ? brands[cfg.dev[target].proto] : "空档案");
+        strcpy(c, cfg.dev[target].valid ? profiles[cfg.dev[target].proto] : "空档案");
         break;
     case BRANDS:
-        strcpy(a, "匹配协议");
-        strcpy(b, brands[index_]);
-        strcpy(c, "电源试发 确认保存");
+        strcpy(a, "选择空调品牌");
+        strcpy(b, menu_brands[index_].name);
+        strcpy(c, "确认选择型号");
+        break;
+    case PROFILES:
+        strcpy(a, menu_brands[brand_index].name);
+        strcpy(b, profiles[selected_id()]);
+        if (brand_index == 7 && selected_id() == MI96_ID)
+            strcpy(b, "TCL 96 试配");
+        strcpy(c, selected_id() == CHANGHONG_LEARN ? "使用原遥控学习" : "电源试发 确认保存");
         break;
     case OPTIONS:
         strcpy(a, "附加功能");
@@ -166,7 +205,7 @@ static void draw(void) {
         strcpy(b, "确认后再发同一指令");
         break;
     case TRY:
-        strcpy(a, recognized >= 0 ? brands[recognized] : "原始波形");
+        strcpy(a, recognized >= 0 ? profiles[recognized] : "原始波形");
         snprintf(b, sizeof b, "%u Hz  %u段", wave.hz, wave.n);
         if (recognized >= 0)
             snprintf(c, sizeof c, "%s %u C 确认试发", decoded_state.on ? "开" : "关",
@@ -200,6 +239,10 @@ static Device factory(unsigned protocol) {
     return v;
 }
 static unsigned cycle(unsigned x, int delta, unsigned n) { return (x + n + delta) % n; }
+static bool fixed_temperature(const Device *d) {
+    return (d->proto == MI96_ID && d->mode == 4) ||
+           (d->proto == HUALING112_ID && (d->mode == 0 || d->mode == 3));
+}
 static unsigned nextopt(unsigned p, unsigned from, int step) {
     do {
         from = cycle(from, step, 7);
@@ -240,14 +283,14 @@ static void learn(bool verify) {
         recognized = identify(&wave, &second);
     go(verify ? TRY : REPEAT);
 }
-static void brand_save(void) {
-    bool fresh = !cfg.dev[target].valid || cfg.dev[target].proto != index_;
+static void brand_save(unsigned id) {
+    bool fresh = !cfg.dev[target].valid || cfg.dev[target].proto != id;
     if (fresh) {
         if (timer_left && owner_device == target) {
             timer_left = 0;
             cfg.timer_pending = 0;
         }
-        cfg.dev[target] = factory(index_);
+        cfg.dev[target] = factory(id);
         cfg.identity[target] = ++cfg.next_identity;
     }
     cfg.current = target;
@@ -264,9 +307,14 @@ static void key(unsigned k, bool held) {
     Device *d = device(), old = *d;
     int step = k == TEMP_MINUS ? -1 : k == TEMP_PLUS ? 1 : 0;
     if (held && k == OK) {
-        backlight(true);
-        lit = true;
-        light_from = micros();
+        cfg.backlight_enabled ^= 1;
+        backlight(cfg.backlight_enabled);
+        persist();
+        return;
+    }
+    if (k == LEARN && page == PROFILES) {
+        go(BRANDS);
+        index_ = brand_index;
         return;
     }
     if (k == LEARN && page != HOME) {
@@ -284,9 +332,13 @@ static void key(unsigned k, bool held) {
             go(k == SCENE ? SCENES : RECORD);
             return;
         }
+        if (d->proto == CHANGHONG_LEARN) {
+            message("请用学习或场景");
+            return;
+        }
         if (k == TIMER) {
             timer_on = !d->on;
-            native_timer = d->proto == 4 || d->proto == 7;
+            native_timer = protocol_family(d->proto) == GREE_ID || d->proto == 7;
             go(TIMERS);
             return;
         }
@@ -297,8 +349,20 @@ static void key(unsigned k, bool held) {
         if (k == POWER)
             d->on = !d->on;
         else if (step) {
-            unsigned low = (d->proto == 5 || d->proto == 6) ? 17 : 16,
-                     high = d->proto == 7 ? 31 : 30;
+            if (fixed_temperature(d)) {
+                message("此模式温度固定");
+                return;
+            }
+            unsigned low = d->proto == KELON48_ID             ? 18
+                           : (d->proto == 5 || d->proto == 6) ? 17
+                                                              : 16,
+                     high = d->proto == KELON48_ID || d->proto == KELON168_ID ||
+                                    d->proto == AUX_ELECTRA
+                                ? 32
+                            : (d->proto == 7 || d->proto == MI96_ID || d->proto == HUALING112_ID ||
+                               d->proto == TCL_GZ_ID)
+                                ? 31
+                                : 30;
             if (d->temp + step < (int)low || d->temp + step > (int)high) {
                 message("温度已到边界");
                 return;
@@ -306,16 +370,34 @@ static void key(unsigned k, bool held) {
             d->temp += step;
             d->on = 1;
         } else if (k == MODE) {
-            d->mode = (d->mode + 1) % 5;
+            do {
+                d->mode = (d->mode + 1) % 5;
+            } while ((d->proto == MI96_ID && d->mode == 0) ||
+                     (d->proto == HUALING112_ID && d->mode == 4));
+            if (fixed_temperature(d))
+                d->temp = 24;
+            if (d->proto == MI96_ID && d->mode == 3)
+                d->fan = 1;
             d->on = 1;
         } else if (k == FAN) {
+            if (d->proto == MI96_ID && d->mode == 3) {
+                message("除湿风速固定");
+                return;
+            }
             d->fan = (d->fan + 1) % 4;
             d->on = 1;
         } else if (k == SWING) {
-            d->swing = (d->swing + 1) % ((d->proto < 5 || d->proto == 7 || d->proto == 11) ? 5 : 2);
+            if (d->proto == MI96_ID || d->proto == HUALING112_ID) {
+                message("此型号无摆风码");
+                return;
+            }
+            unsigned family = protocol_family(d->proto);
+            d->swing = (d->swing + 1) %
+                       ((family < 5 || family == 7 || family == 11 || family == TCL_GZ_ID) ? 5 : 2);
             d->on = 1;
         } else if (k == SLEEP) {
-            if (d->proto >= 7) {
+            if (protocol_family(d->proto) >= 7 && d->proto != KELON48_ID &&
+                d->proto != KELON168_ID) {
                 message("此协议无睡眠");
                 return;
             }
@@ -340,9 +422,12 @@ static void key(unsigned k, bool held) {
             break;
         case 1:
             go(BRANDS);
-            index_ = d->proto;
             break;
         case 2:
+            if (!capabilities[d->proto]) {
+                message("此型号无附加功能");
+                break;
+            }
             go(OPTIONS);
             option = nextopt(d->proto, 6, 1);
             break;
@@ -369,14 +454,30 @@ static void key(unsigned k, bool held) {
         break;
     case BRANDS:
         if (step)
-            index_ = cycle(index_, step, 12);
+            index_ = cycle(index_, step, sizeof(menu_brands) / sizeof(menu_brands[0]));
+        if (k == OK) {
+            brand_index = index_;
+            go(PROFILES);
+            for (unsigned i = 0; i < menu_brands[brand_index].count; i++)
+                if (cfg.dev[target].valid &&
+                    menu_brands[brand_index].codes[i] == cfg.dev[target].proto)
+                    index_ = i;
+        }
+        break;
+    case PROFILES:
+        if (step)
+            index_ = cycle(index_, step, menu_brands[brand_index].count);
         if (k == POWER) {
-            Device test = factory(index_);
+            if (selected_id() == CHANGHONG_LEARN) {
+                message("请先按确认建档");
+                break;
+            }
+            Device test = factory(selected_id());
             test.on = 1;
-            transmit(test, factory(index_));
+            transmit(test, factory(selected_id()));
         }
         if (k == OK)
-            brand_save();
+            brand_save(selected_id());
         break;
     case OPTIONS:
         if (step)
@@ -466,12 +567,12 @@ static void key(unsigned k, bool held) {
             timer_choice = cycle(timer_choice, step, 8);
         if (k == POWER)
             timer_on = !timer_on;
-        if (k == MODE && (d->proto == 4 || d->proto == 7))
+        if (k == MODE && (protocol_family(d->proto) == GREE_ID || d->proto == 7))
             native_timer = !native_timer;
         if (k == OK && native_timer) {
             d->ac_timer_minutes = timer_mins();
             d->ac_timer_on = timer_on;
-            if (d->proto == 4 && d->ac_timer_minutes)
+            if (protocol_family(d->proto) == GREE_ID && d->ac_timer_minutes)
                 d->on = !timer_on;
             timer_left = 0;
             cfg.timer_pending = 0;
@@ -499,11 +600,17 @@ static void status(void) {
     char buf[145];
     Device d = *device();
     snprintf(buf, sizeof buf,
-             "AC-F051/1 dev=%u protocol=%u power=%u temp=%u mode=%u fan=%u swing=%u sleep=%u "
+             "AC-F051/1.2 dev=%u protocol=%u power=%u temp=%u mode=%u fan=%u swing=%u sleep=%u "
              "page=%u slots=64 last_edges=%u hz=%u\r\n",
              cfg.current + 1, d.proto, d.on, d.temp, d.mode, d.fan, d.swing, d.sleep, page, wave.n,
              wave.hz);
     uart(buf);
+    if (page == BRANDS || page == PROFILES) {
+        unsigned bi = page == BRANDS ? index_ : brand_index;
+        snprintf(buf, sizeof buf, "BRAND=%u %s PROFILE=%d\r\n", bi, menu_brands[bi].name,
+                 page == PROFILES ? (int)selected_id() : -1);
+        uart(buf);
+    }
 }
 int main(void) {
     board_init();
@@ -515,13 +622,14 @@ int main(void) {
         cfg.dev[0] = factory(0);
         cfg.identity[0] = cfg.next_identity = 1;
     }
+    backlight(cfg.backlight_enabled);
     go(HOME);
     if (cfg.timer_pending) {
         cfg.timer_pending = 0;
         persist();
         message("掉电定时已取消");
     }
-    uart("AC-F051/1 READY\r\n");
+    uart("AC-F051/1.2 READY\r\n");
     status();
     last_action = micros();
     unsigned prior = micros(), remainder = 0, display_min = 0;
@@ -567,7 +675,9 @@ int main(void) {
                 char id[48];
                 snprintf(id, sizeof id, "JEDEC=%06X owner=%u\r\n", nor_id(), scene_owner(slot));
                 uart(id);
-            } else if (command >= 'a' && command <= 'l')
+            } else if (command == 'K')
+                key(OK, true);
+            else if (command >= 'a' && command <= 'l')
                 key(command - 'a', false);
         }
         now = micros();
@@ -575,13 +685,14 @@ int main(void) {
             notice = 0;
             dirty = true;
         }
-        if (lit && now - light_from > 3000000) {
-            backlight(false);
-            lit = false;
-        }
         if (dirty && powered)
             draw();
-        if (!debug && !key_busy() && micros() - last_action > 10000000) {
+        if (!key_busy() && micros() - last_action >= 10000000u) {
+            if (debug) {
+                backlight(false);
+                idle_tick();
+                continue;
+            }
             if (powered) {
                 panel_off();
                 powered = false;

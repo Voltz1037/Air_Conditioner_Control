@@ -1,2 +1,6 @@
 *.bin binary
 *.sh text eol=lf
+*.epro2 binary
+*.zip binary
+*.png binary
+*.dxf binary

@@ -1,0 +1,23 @@
+xPack Open On-Chip Debugger 0.12.0+dev-02228-ge5888bda3-dirty (2025-10-04-22:44)
+Licensed under GNU GPL v2
+For bug reports, read
+	http://openocd.org/doc/doxygen/bugs.html
+Warn : DEPRECATED: auto-selecting transport "swd (dapdirect)". Use 'transport select swd' to suppress this message.
+Info : STLINK V2J45S7 (API v2) VID:PID 0483:3748
+Info : Target voltage: 3.167874
+Info : clock speed 100 kHz
+Info : SWD DPIDR 0x0bb11477
+Info : [stm32f0x.cpu] Cortex-M0 r0p0 processor detected
+Info : [stm32f0x.cpu] target has 4 breakpoints, 2 watchpoints
+Info : [stm32f0x.cpu] Examination succeed
+Info : [stm32f0x.cpu] gdb port disabled
+Info : Unable to match requested speed 1000 kHz, using 950 kHz
+Info : Unable to match requested speed 1000 kHz, using 950 kHz
+[stm32f0x.cpu] halted due to debug-request, current mode: Thread 
+xPSR: 0xc1000000 pc: 0x080018de msp: 0x20002000
+Info : device id = 0x20006440
+Info : flash size = 64 KiB
+Warn : Adding extra erase range, 0x0800f0a8 .. 0x0800f3ff
+Info : Unable to match requested speed 1000 kHz, using 950 kHz
+Info : Unable to match requested speed 1000 kHz, using 950 kHz
+shutdown command invoked

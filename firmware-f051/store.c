@@ -73,9 +73,11 @@ bool config_save(const Config *c) { return write_record(0, 0, c, sizeof *c); }
 bool config_load(Config *c) {
     Header h;
     int k = latest(0, &h);
-    if (k < 0 || h.len != sizeof *c)
+    /* The original configuration ends just before the backlight preference. */
+    if (k < 0 || (h.len != sizeof *c && h.len != offsetof(Config, backlight_enabled)))
         return false;
-    nor_read(sector(0, k) + sizeof h, c, sizeof *c);
+    memset(c, 0, sizeof *c);
+    nor_read(sector(0, k) + sizeof h, c, h.len);
     return c->current < 4;
 }
 unsigned scene_owner(unsigned s) {
