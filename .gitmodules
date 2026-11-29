@@ -1,0 +1,9 @@
+[submodule "irremote"]
+    path = deps/irremote
+    url = https://github.com/crankyoldgit/IRremoteESP8266.git
+[submodule "cmsis-core"]
+    path = deps/cmsis-core
+    url = https://github.com/ARM-software/CMSIS_5.git
+[submodule "cmsis-device"]
+    path = deps/cmsis-device
+    url = https://github.com/STMicroelectronics/cmsis-device-f0.git

@@ -1,0 +1,3 @@
+firmware-f051/build/*
+!firmware-f051/build/remote.bin
+__pycache__/
