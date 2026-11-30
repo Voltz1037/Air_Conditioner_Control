@@ -14,10 +14,10 @@ Info : [stm32f0x.cpu] gdb port disabled
 Info : Unable to match requested speed 1000 kHz, using 950 kHz
 Info : Unable to match requested speed 1000 kHz, using 950 kHz
 [stm32f0x.cpu] halted due to debug-request, current mode: Thread 
-xPSR: 0xc1000000 pc: 0x080018de msp: 0x20002000
+xPSR: 0xc1000000 pc: 0x080018ea msp: 0x20002000
 Info : device id = 0x20006440
 Info : flash size = 64 KiB
-Warn : Adding extra erase range, 0x0800f0a8 .. 0x0800f3ff
+Warn : Adding extra erase range, 0x0800f324 .. 0x0800f3ff
 Info : Unable to match requested speed 1000 kHz, using 950 kHz
 Info : Unable to match requested speed 1000 kHz, using 950 kHz
 shutdown command invoked

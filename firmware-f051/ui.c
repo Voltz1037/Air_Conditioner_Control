@@ -137,7 +137,48 @@ static void line(unsigned row, const char *s) {
     lcd_page(row * 2, top);
     lcd_page(row * 2 + 1, bot);
 }
+/* Keep the labels at fixed positions while the cursor moves within a list. */
+static void menu_list(const char *title, const char *const *items, unsigned count,
+                      unsigned selected, const char *hint) {
+    const unsigned rows = hint ? 2 : 3;
+    const unsigned first = selected - selected % rows;
+    line(0, notice ? notice : title);
+    for (unsigned row = 0; row < rows; row++) {
+        const unsigned i = first + row;
+        char item[64] = "";
+        if (i < count)
+            snprintf(item, sizeof item, "%c %s", i == selected ? '>' : ' ', items[i]);
+        line(row + 1, item);
+    }
+    if (hint) line(3, hint);
+}
+static void draw_device_list(void) {
+    char labels[4][48];
+    const char *items[4];
+    for (unsigned i = 0; i < 4; i++) {
+        snprintf(labels[i], sizeof labels[i], "%s %s", rooms[i],
+                 cfg.dev[i].valid ? profiles[cfg.dev[i].proto] : "空档案");
+        items[i] = labels[i];
+    }
+    menu_list("设备档案", items, 4, target, NULL);
+}
+static void draw_option_list(Device v) {
+    char labels[7][32];
+    const char *items[7];
+    unsigned count = 0, selected = 0;
+    for (unsigned i = 0; i < 7; i++) {
+        if (!(capabilities[v.proto] & (1u << i))) continue;
+        if (i == option) selected = count;
+        snprintf(labels[count], sizeof labels[count], "%s %s", opts[i],
+                 (v.extras & (1u << i)) ? "开" : "关");
+        items[count] = labels[count];
+        count++;
+    }
+    menu_list("附加功能", items, count, selected, NULL);
+}
+static uint32_t last_draw_us;
 static void draw(void) {
+    uint32_t start = micros();
     char a[64] = {0}, b[64] = {0}, c[64] = {0};
     const char *d = "温度选 确认 返回";
     Device v = *device();
@@ -161,31 +202,31 @@ static void draw(void) {
                      (timer_left + 59999) / 60000);
         break;
     case MAIN:
-        strcpy(a, "菜单");
-        strcpy(b, menus[index_]);
-        break;
+        menu_list("菜单", menus, sizeof menus / sizeof menus[0], index_, NULL);
+        goto done;
     case DEVICES:
-        strcpy(a, "设备档案");
-        strcpy(b, rooms[target]);
-        strcpy(c, cfg.dev[target].valid ? profiles[cfg.dev[target].proto] : "空档案");
-        break;
-    case BRANDS:
-        strcpy(a, "选择空调品牌");
-        strcpy(b, menu_brands[index_].name);
-        strcpy(c, "确认选择型号");
-        break;
-    case PROFILES:
-        strcpy(a, menu_brands[brand_index].name);
-        strcpy(b, profiles[selected_id()]);
-        if (brand_index == 7 && selected_id() == MI96_ID)
-            strcpy(b, "TCL 96 试配");
-        strcpy(c, selected_id() == CHANGHONG_LEARN ? "使用原遥控学习" : "电源试发 确认保存");
-        break;
+        draw_device_list();
+        goto done;
+    case BRANDS: {
+        const char *items[sizeof menu_brands / sizeof menu_brands[0]];
+        for (unsigned i = 0; i < sizeof items / sizeof items[0]; i++)
+            items[i] = menu_brands[i].name;
+        menu_list("选择空调品牌", items, sizeof items / sizeof items[0], index_, NULL);
+        goto done;
+    }
+    case PROFILES: {
+        const Brand *brand = &menu_brands[brand_index];
+        const char *items[sizeof brand->codes / sizeof brand->codes[0]];
+        for (unsigned i = 0; i < brand->count; i++)
+            items[i] = brand_index == 7 && brand->codes[i] == MI96_ID
+                         ? "TCL 96 试配" : profiles[brand->codes[i]];
+        menu_list(brand->name, items, brand->count, index_,
+                  selected_id() == CHANGHONG_LEARN ? "使用原遥控学习" : "电源试发 确认保存");
+        goto done;
+    }
     case OPTIONS:
-        strcpy(a, "附加功能");
-        strcpy(b, opts[option]);
-        strcpy(c, (v.extras & (1u << option)) ? "当前开" : "当前关");
-        break;
+        draw_option_list(v);
+        goto done;
     case SCENES:
     case RECORD:
     case DELETE_SCENE:
@@ -232,7 +273,9 @@ static void draw(void) {
     line(1, b);
     line(2, c);
     line(3, notice ? notice : d);
+done:
     dirty = false;
+    last_draw_us = micros() - start;
 }
 static Device factory(unsigned protocol) {
     Device v = {.valid = 1, .proto = protocol, .temp = 26, .mode = 1};
@@ -600,7 +643,7 @@ static void status(void) {
     char buf[145];
     Device d = *device();
     snprintf(buf, sizeof buf,
-             "AC-F051/1.2 dev=%u protocol=%u power=%u temp=%u mode=%u fan=%u swing=%u sleep=%u "
+             "AC-F051/1.3 dev=%u protocol=%u power=%u temp=%u mode=%u fan=%u swing=%u sleep=%u "
              "page=%u slots=64 last_edges=%u hz=%u\r\n",
              cfg.current + 1, d.proto, d.on, d.temp, d.mode, d.fan, d.swing, d.sleep, page, wave.n,
              wave.hz);
@@ -629,7 +672,7 @@ int main(void) {
         persist();
         message("掉电定时已取消");
     }
-    uart("AC-F051/1.2 READY\r\n");
+    uart("AC-F051/1.3 READY\r\n");
     status();
     last_action = micros();
     unsigned prior = micros(), remainder = 0, display_min = 0;
@@ -665,7 +708,11 @@ int main(void) {
             activate();
             if (command == '?' || command == 'P')
                 status();
-            else if (command == 'D') {
+            else if (command == 'F') {
+                char timing[32];
+                snprintf(timing, sizeof timing, "DRAW_US=%u\r\n", last_draw_us);
+                uart(timing);
+            } else if (command == 'D') {
                 debug = true;
                 uart("AWAKE\r\n");
             } else if (command == 'N') {

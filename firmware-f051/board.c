@@ -195,6 +195,29 @@ static void lcdbyte(unsigned dc, unsigned v) {
         v <<= 1;
     }
 }
+/* Keep the verified GPIO initialization timing, then stream display RAM via SPI1. */
+static uint8_t lcd_shadow[8][128];
+static unsigned lcd_valid_pages;
+
+static void lcd_stream_start(void) {
+    RCC->APB2ENR |= RCC_APB2ENR_SPI1EN;
+    SPI1->CR1 = SPI_CR1_MSTR | SPI_CR1_SSM | SPI_CR1_SSI | SPI_CR1_BR_2 |
+                SPI_CR1_BIDIMODE | SPI_CR1_BIDIOE; /* mode 0, 48 MHz / 32 */
+    SPI1->CR2 = 7u << SPI_CR2_DS_Pos;             /* eight bits per frame */
+    GPIOA->AFR[0] &= ~((15u << 20) | (15u << 28)); /* PA5/7 AF0 */
+    SPI1->CR1 |= SPI_CR1_SPE;
+    mode(GPIOA, 5, 2);
+    mode(GPIOA, 7, 2);
+    lcd_valid_pages = 0;
+}
+static void lcd_write8(uint8_t byte) {
+    while (!(SPI1->SR & SPI_SR_TXE)) {}
+    *(volatile uint8_t *)&SPI1->DR = byte;
+}
+static void lcd_drain(void) {
+    while (SPI1->SR & SPI_SR_FTLVL) {}
+    while (SPI1->SR & SPI_SR_BSY) {}
+}
 void panel_on(void) {
     set(GPIOB, 3, 0);
     waitus(6000);
@@ -213,24 +236,51 @@ void panel_on(void) {
     lcdbyte(0, 0xe2);
     waitus(10000);
     const uint8_t cmds[] = {0xae, 0x40, 0xa0, 0xc8, 0xa2, 0x24, 0x81,
-                            0x20, 0x2c, 0x2e, 0x2f, 0xa4, 0xa6, 0xaf};
+                            0x20, 0x2c, 0x2e, 0x2f, 0xa4, 0xa6};
     for (unsigned i = 0; i < sizeof cmds; i++) {
         lcdbyte(0, cmds[i]);
         if (cmds[i] >= 0x2c && cmds[i] <= 0x2f)
             waitus(50000);
     }
     set(GPIOB, 4, 1);
+    lcd_stream_start();
 }
-void lcd_page(unsigned p, const uint8_t *b) {
+void lcd_page(unsigned p, const uint8_t *pixels) {
+    unsigned first = 0, end = 128;
+    uint8_t *previous = lcd_shadow[p];
+    if (lcd_valid_pages & BIT(p)) {
+        while (first < end && previous[first] == pixels[first]) first++;
+        if (first == end) return;
+        while (previous[end - 1] == pixels[end - 1]) end--;
+    }
     set(GPIOB, 4, 0);
-    lcdbyte(0, 0xb0 | p);
-    lcdbyte(0, 0x10);
-    lcdbyte(0, 0);
-    for (unsigned i = 0; i < 128; i++)
-        lcdbyte(1, b[i]);
+    set(GPIOB, 0, 0);
+    lcd_write8(0xb0 | p);
+    lcd_write8(0x10 | (first >> 4));
+    lcd_write8(first & 15);
+    lcd_drain();  /* A0 must stay low until the last command has left the pin. */
+    set(GPIOB, 0, 1);
+    for (unsigned i = first; i < end; i++) lcd_write8(pixels[i]);
+    lcd_drain();
     set(GPIOB, 4, 1);
+    memcpy(previous + first, pixels + first, end - first);
+    unsigned was_valid = lcd_valid_pages;
+    lcd_valid_pages |= BIT(p);
+    if (was_valid != 0xffu && lcd_valid_pages == 0xffu) {
+        /* Show the first complete frame after power-up. */
+        set(GPIOB, 0, 0);
+        set(GPIOB, 4, 0);
+        lcd_write8(0xaf);
+        lcd_drain();
+        set(GPIOB, 4, 1);
+    }
 }
 void panel_off(void) {
+    lcd_drain();
+    SPI1->CR1 &= ~SPI_CR1_SPE;
+    output(GPIOA, 5, 0);
+    output(GPIOA, 7, 0);
+    RCC->APB2ENR &= ~RCC_APB2ENR_SPI1EN;
     backlight(false);
     set(GPIOB, 4, 0);
     lcdbyte(0, 0xae);
