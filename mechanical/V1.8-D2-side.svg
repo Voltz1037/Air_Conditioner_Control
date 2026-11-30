@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="325" viewBox="0 0 840 325">
+ <title>D2 弯脚装配侧剖示意，非比例图</title>
+ <defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L8 4L0 8z" fill="#603e7a"/></marker></defs>
+ <rect width="840" height="325" fill="#fff"/>
+ <g font-family="sans-serif" fill="#23363d">
+ <text x="25" y="35" font-size="22">D2 侧剖 · 元件面朝上，左为遥控器前方（−Y）</text>
+ <path d="M240 66h24v39h-24z M240 181h24v46h-24z" fill="#c8d4da"/>
+ <text x="180" y="58" font-size="15">前端壁，中心开孔</text>
+ <rect x="320" y="216" width="469" height="15" fill="#bedeca" stroke="#447558"/>
+ <text x="550" y="251" font-size="17">PCB 顶面 Z＝0</text>
+ <path d="M418 236 V163 Q418 142 397 142 H307" fill="none" stroke="#596b73" stroke-width="5"/>
+ <text x="439" y="178" font-size="16">两根引脚同向弯折约 90°</text>
+ <path d="M314 116H182 A26 26 0 0 0 182 168 H314Z" fill="#e7def2" stroke="#603e7a" stroke-width="2"/>
+ <rect x="305" y="111" width="10" height="62" fill="#d0bbdf" stroke="#603e7a" stroke-width="2"/>
+ <path d="M518 142H70" fill="none" stroke="#603e7a" stroke-dasharray="6 4" marker-end="url(#arrow)"/>
+ <text x="35" y="124" font-size="16">收发光轴</text>
+ <path d="M526 214V144" stroke="#603e7a" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+ <text x="543" y="206" font-size="16">H：板顶到光轴</text>
+ <path d="M156 176V272 M320 222V272" stroke="#829298" stroke-dasharray="4 3"/>
+ <path d="M158 264H318" stroke="#603e7a" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+ <text x="125" y="293" font-size="16">P：PCB 前缘至灯头最前点</text>
+ <text x="472" y="295" font-size="15">示意未按比例；H、P 按实焊件量取。</text>
+ </g>
+</svg>

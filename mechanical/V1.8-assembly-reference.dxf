@@ -489,7 +489,7 @@ $SKPOLY
   9
 $TDCREATE
  40
-2461374.8462962965
+2461375.520185185
   9
 $TDUCREATE
  40
@@ -497,7 +497,7 @@ $TDUCREATE
   9
 $TDUPDATE
  40
-2461374.8462962965
+2461375.520185185
   9
 $TDUUPDATE
  40
@@ -549,7 +549,7 @@ $SPLINESEGS
   9
 $HANDSEED
   5
-9E
+A8
   9
 $SURFTAB1
  70
@@ -933,7 +933,7 @@ $FINGERPRINTGUID
   9
 $VERSIONGUID
   2
-{1B04FA51-B89C-4283-BE8B-30C4A16050E1}
+{AB948050-9C96-4B23-82FF-F3DD97AB0429}
   9
 $EXTNAMES
 290
@@ -1549,7 +1549,7 @@ LAYER
 100
 AcDbSymbolTable
  70
-10
+11
   0
 LAYER
   5
@@ -1784,6 +1784,30 @@ NOTES
 0
  62
 8
+  6
+Continuous
+370
+-3
+390
+13
+347
+21
+  0
+LAYER
+  5
+9E
+330
+1
+100
+AcDbSymbolTableRecord
+100
+AcDbLayerTableRecord
+  2
+D2_90DEG_PLAN
+ 70
+0
+ 62
+6
   6
 Continuous
 370
@@ -4583,6 +4607,236 @@ AcDbLine
  31
 0.0
   0
+LINE
+  5
+9F
+330
+17
+100
+AcDbEntity
+  8
+D2_90DEG_PLAN
+100
+AcDbLine
+ 10
+28.73
+ 20
+-3.5
+ 30
+0.0
+ 11
+28.73
+ 21
+0.3
+ 31
+0.0
+  0
+LINE
+  5
+A0
+330
+17
+100
+AcDbEntity
+  8
+D2_90DEG_PLAN
+100
+AcDbLine
+ 10
+31.27
+ 20
+-3.5
+ 30
+0.0
+ 11
+31.27
+ 21
+0.3
+ 31
+0.0
+  0
+LWPOLYLINE
+  5
+A1
+330
+17
+100
+AcDbEntity
+  8
+D2_90DEG_PLAN
+100
+AcDbPolyline
+ 90
+4
+ 70
+1
+ 10
+27.1
+ 20
+0.3
+ 10
+32.9
+ 20
+0.3
+ 10
+32.9
+ 20
+0.9
+ 10
+27.1
+ 20
+0.9
+  0
+LWPOLYLINE
+  5
+A2
+330
+17
+100
+AcDbEntity
+  8
+D2_90DEG_PLAN
+100
+AcDbPolyline
+ 90
+2
+ 70
+0
+ 10
+27.5
+ 20
+0.9
+ 10
+27.5
+ 20
+6.5
+  0
+ARC
+  5
+A3
+330
+17
+100
+AcDbEntity
+  8
+D2_90DEG_PLAN
+100
+AcDbCircle
+ 10
+30.0
+ 20
+6.5
+ 30
+0.0
+ 40
+2.5
+100
+AcDbArc
+ 50
+0.0
+ 51
+180.0
+  0
+LINE
+  5
+A4
+330
+17
+100
+AcDbEntity
+  8
+D2_90DEG_PLAN
+100
+AcDbLine
+ 10
+32.5
+ 20
+0.9
+ 30
+0.0
+ 11
+32.5
+ 21
+6.5
+ 31
+0.0
+  0
+LINE
+  5
+A5
+330
+17
+100
+AcDbEntity
+  8
+D2_90DEG_PLAN
+100
+AcDbLine
+ 10
+30.0
+ 20
+9.5
+ 30
+0.0
+ 11
+30.0
+ 21
+12.0
+ 31
+0.0
+  0
+LWPOLYLINE
+  5
+A6
+330
+17
+100
+AcDbEntity
+  8
+D2_90DEG_PLAN
+100
+AcDbPolyline
+ 90
+3
+ 70
+0
+ 10
+29.4
+ 20
+11.0
+ 10
+30.0
+ 20
+12.0
+ 10
+30.6
+ 20
+11.0
+  0
+TEXT
+  5
+A7
+330
+17
+100
+AcDbEntity
+  8
+D2_90DEG_PLAN
+100
+AcDbText
+ 10
+33.0
+ 20
+8.0
+ 30
+0.0
+ 40
+0.85
+  1
+D2 90deg - P approx; measure H and P
+100
+AcDbText
+  0
 ENDSEC
   0
 SECTION
@@ -5597,7 +5851,7 @@ DictionaryVariables
 280
 0
   1
-1.4.5 @ 2026-11-29T12:18:40.927414+00:00
+1.4.5 @ 2026-11-30T04:29:04.096621+00:00
   0
 ENDSEC
   0
