@@ -11,6 +11,8 @@ void board_init(void);
 unsigned keys(void);
 int key_event(void);
 bool key_busy(void);
+void key_set_sleep(bool asleep);
+bool key_wake_requested(void);
 void uart(const char *s);
 int uart_get(void);
 void panel_on(void);

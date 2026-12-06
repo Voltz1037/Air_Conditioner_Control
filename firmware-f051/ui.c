@@ -11,10 +11,8 @@ enum Page {
     OPTIONS,
     SCENES,
     RECORD,
-    REPEAT,
-    TRY,
-    CONFIRM_SAVE,
-    DELETE_SCENE,
+    TRY = 8,           /* Preserve page numbers reported over UART. */
+    DELETE_SCENE = 10,
     DELETE_DEVICE,
     TIMERS,
     PROFILES
@@ -23,8 +21,13 @@ extern Device decoded_state;
 extern int identify(const Wave *, Wave *);
 static int recognized = -1;
 static enum Page page;
+static struct {
+    enum Page page;
+    unsigned index;
+} parents[4]; /* HOME -> MAIN -> DEVICES -> BRANDS -> PROFILES */
+static unsigned parent_count;
 static Config cfg;
-static Wave wave, second;
+static Wave wave, decode_scratch;
 static unsigned index_, slot, target, option, timer_choice, owner_device;
 static uint32_t timer_left, last_action;
 static bool timer_on, powered, debug, dirty;
@@ -88,14 +91,33 @@ static void transmit(Device d, Device old) {
     tx_end();
     message("已发射");
 }
-static void go(enum Page p) {
+static void show_page(enum Page p, unsigned selection) {
     page = p;
-    index_ = 0;
+    index_ = selection;
     notice = 0;
     dirty = true;
 }
+static void go(enum Page p) {
+    if (p == HOME)
+        parent_count = 0;
+    else {
+        if (parent_count == sizeof parents / sizeof parents[0])
+            return;
+        parents[parent_count].page = page;
+        parents[parent_count].index = index_;
+        parent_count++;
+    }
+    show_page(p, 0);
+}
+static void go_back(void) {
+    if (parent_count) {
+        parent_count--;
+        show_page(parents[parent_count].page, parents[parent_count].index);
+    }
+}
 static void activate(void) {
     if (!powered) {
+        key_set_sleep(false);
         panel_on();
         powered = true;
         dirty = true;
@@ -241,10 +263,6 @@ static void draw(void) {
                                                           : "空槽");
         strcpy(c, page == RECORD ? "确认开始学习" : page == SCENES ? "确认回放" : "确认选择");
         break;
-    case REPEAT:
-        strcpy(a, "第二次学习");
-        strcpy(b, "确认后再发同一指令");
-        break;
     case TRY:
         strcpy(a, recognized >= 0 ? profiles[recognized] : "原始波形");
         snprintf(b, sizeof b, "%u Hz  %u段", wave.hz, wave.n);
@@ -253,10 +271,7 @@ static void draw(void) {
                      decoded_state.temp);
         else
             strcpy(c, "对准空调 确认试发");
-        break;
-    case CONFIRM_SAVE:
-        strcpy(a, "确认保存场景");
-        strcpy(b, "将替换所选槽");
+        d = "场景已保存";
         break;
     case DELETE_DEVICE:
         strcpy(a, "确认删除设备");
@@ -292,24 +307,47 @@ static unsigned nextopt(unsigned p, unsigned from, int step) {
     } while (!(capabilities[p] & (1u << from)));
     return from;
 }
-static bool comparable(const Wave *a, const Wave *b) {
-    if (a->n != b->n || a->hz + 1800 < b->hz || b->hz + 1800 < a->hz)
-        return false;
-    for (unsigned i = 0; i < a->n; i++) {
-        unsigned x = a->ticks[i], y = b->ticks[i], diff = x > y ? x - y : y - x;
-        if (diff > 18 + (x + y) / 9)
-            return false;
+static void report_capture(const Wave *w, int result) {
+    char text[140];
+    if (result) {
+        snprintf(text, sizeof text, "IRLEARN result=%d\r\n", result);
+        uart(text);
+        return;
     }
-    return true;
+    const unsigned split_us = 30000, report_us = 5000;
+    unsigned groups = 1, gaps = 0, longest = 0;
+    for (unsigned i = 1; i < w->n; i += 2) {
+        unsigned us = 4u * w->ticks[i];
+        if (us > longest)
+            longest = us;
+        gaps += us >= report_us;
+        groups += us >= split_us;
+    }
+    snprintf(text, sizeof text,
+             "IRLEARN result=0 hz=%u segments=%u groups_est=%u split_us=%u gaps=%u max_gap_us=%u\r\n",
+             (unsigned)w->hz, (unsigned)w->n, groups, split_us, gaps, longest);
+    uart(text);
+    for (unsigned i = 1; i < w->n; i += 2) {
+        unsigned us = 4u * w->ticks[i];
+        if (us >= report_us) {
+            snprintf(text, sizeof text, "IRGAP segment=%u us=%u\r\n", i + 1, us);
+            uart(text);
+        }
+    }
+    uart("IRLEARN END\r\n");
 }
-static void learn(bool verify) {
-    line(0, verify ? "再发同一状态" : "请发原遥控指令");
+static void learn(void) {
+    line(0, "请发原遥控指令");
     line(1, "原遥控对准灯头");
     line(2, "等待十五秒");
     line(3, "");
-    int r = capture(verify ? &second : &wave);
+    int r = capture(&wave);
+    if (debug)
+        report_capture(&wave, r);
     last_action = micros();
     dirty = true;
+    if (r == -5)
+        return;
     if (r) {
         message(r == -6   ? "未收到 请重试"
                 : r == -2 ? "信号溢出"
@@ -317,14 +355,13 @@ static void learn(bool verify) {
                           : "波形无效");
         return;
     }
-    if (verify && !comparable(&wave, &second)) {
-        go(RECORD);
-        message("两次不同 请重学");
+    if (!scene_save(slot, cfg.identity[cfg.current], &wave)) {
+        message("保存失败");
         return;
     }
-    if (verify)
-        recognized = identify(&wave, &second);
-    go(verify ? TRY : REPEAT);
+    recognized = identify(&wave, &decode_scratch);
+    go(TRY);
+    message("场景已保存");
 }
 static void brand_save(unsigned id) {
     bool fresh = !cfg.dev[target].valid || cfg.dev[target].proto != id;
@@ -355,13 +392,8 @@ static void key(unsigned k, bool held) {
         persist();
         return;
     }
-    if (k == LEARN && page == PROFILES) {
-        go(BRANDS);
-        index_ = brand_index;
-        return;
-    }
     if (k == LEARN && page != HOME) {
-        go(HOME);
+        go_back();
         confirm_delete = false;
         return;
     }
@@ -543,7 +575,7 @@ static void key(unsigned k, bool held) {
         if (k != OK)
             break;
         if (page == RECORD) {
-            learn(false);
+            learn();
             break;
         }
         if (page == DELETE_SCENE) {
@@ -563,24 +595,10 @@ static void key(unsigned k, bool held) {
         } else
             message("无本设备场景");
         break;
-    case REPEAT:
-        if (k == OK)
-            learn(true);
-        break;
     case TRY:
         if (k == OK) {
             replay(&wave);
-            go(CONFIRM_SAVE);
-            message("空调响应后确认");
-        }
-        break;
-    case CONFIRM_SAVE:
-        if (k == OK) {
-            if (scene_save(slot, cfg.identity[cfg.current], &wave)) {
-                go(HOME);
-                message("场景已保存");
-            } else
-                message("保存失败");
+            message("场景已发射");
         }
         break;
     case DELETE_DEVICE:
@@ -700,6 +718,8 @@ int main(void) {
                 display_min = m;
             }
         }
+        if (!powered && key_wake_requested())
+            activate();
         int event = key_event();
         if (event >= 0)
             key(event & 15, (event & 16) != 0);
@@ -741,13 +761,13 @@ int main(void) {
                 continue;
             }
             if (powered) {
+                key_set_sleep(true);
                 panel_off();
                 powered = false;
             }
             if (!timer_left) {
                 idle_stop();
                 activate();
-                dirty = true;
             } else
                 idle_tick();
         } else

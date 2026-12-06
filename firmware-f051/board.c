@@ -14,7 +14,17 @@ static void fault(void) {
    A released key is queued even while the foreground sends a long IR frame. */
 static volatile uint8_t key_queue[16], head, tail;
 static volatile bool scan_enabled, any_down, multi;
+static volatile bool wake_armed, wake_requested;
+static bool discard_release;
 static unsigned last_mask, stable_mask, debounce, hold;
+static void wake_on_key(unsigned mask) {
+    if (mask && wake_armed) {
+        /* Keep suppressing this press after the UI turns the display on. */
+        discard_release = true;
+        wake_armed = false;
+        wake_requested = true;
+    }
+}
 static void tick(void) {
     if (!scan_enabled)
         return;
@@ -29,8 +39,9 @@ static void tick(void) {
         debounce++;
     if (stable_mask && hold < 1000)
         hold++;
-    if (debounce == 20 && stable_mask != mask) {
-        if (!mask && stable_mask && !multi) {
+    if (debounce == 20) {
+        wake_on_key(mask);
+        if (!mask && stable_mask && !multi && !discard_release) {
             unsigned k = 0;
             while (!(stable_mask & (1u << k)))
                 k++;
@@ -44,8 +55,10 @@ static void tick(void) {
         if (!stable_mask && mask)
             hold = 0;
         stable_mask = mask;
-        if (!mask)
+        if (!mask) {
             multi = false;
+            discard_release = false;
+        }
     }
 }
 int key_event(void) {
@@ -56,6 +69,12 @@ int key_event(void) {
     return k;
 }
 bool key_busy(void) { return any_down || stable_mask || head != tail; }
+void key_set_sleep(bool asleep) {
+    wake_armed = asleep;
+    if (!asleep)
+        wake_requested = false;
+}
+bool key_wake_requested(void) { return wake_requested; }
 static void start_scan(void) { scan_enabled = true; }
 
 __attribute__((used, section("RESET"), aligned(256)))
@@ -147,6 +166,10 @@ void idle_tick(void) { __WFI(); }
 void idle_stop(void) {
     const unsigned row_mask = BIT(0) | BIT(2) | BIT(3) | BIT(6);
     scan_enabled = false;
+    if (wake_requested) {
+        start_scan();
+        return;
+    }
     SysTick->CTRL = 0;
     for (unsigned i = 0; i < 4; i++) {
         unsigned r = rows[i];
@@ -177,6 +200,7 @@ void idle_stop(void) {
         output(GPIOA, rows[i], 1);
     }
     last_mask = stable_mask = keys();
+    wake_on_key(last_mask);
     any_down = !!last_mask;
     multi = !!(last_mask & (last_mask - 1));
     hold = debounce = 0;
