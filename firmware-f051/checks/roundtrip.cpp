@@ -1,4 +1,5 @@
 #include "../board.h"
+#include "../skyworth_replay.h"
 #include "../catalog.h"
 #include <cstdio>
 #include <vector>
@@ -110,6 +111,10 @@ int main(int argc, char **) {
                     }
                     if (w.n % 2 == 0 && w.n)
                         w.n--;
+                    if (skyworth_timed_copy(&w, &scratch)) {
+                        std::fprintf(stderr, "Unexpected TV match on AC profile %u\n", p);
+                        return 3;
+                    }
                     int actual = identify(&w, &scratch);
                     if (actual != (int)protocol_family(p) && attempts == 1)
                         std::printf("ID %u first decoded as %d, %u segments\n", p, actual, w.n);

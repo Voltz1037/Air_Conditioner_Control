@@ -9,6 +9,13 @@ typedef struct {
 } Header;
 #define MAGIC 0x41435231u
 #define COMMIT 0x35ac97e1u
+/* Tagged scenes replay with learned timings, including the first preview.
+ * The tag is written and checked before COMMIT in unused sector space.
+ * SW1 writes an erased sector and leaves this word blank. Its header, CRC,
+ * payload and sector selection are unchanged in both directions. */
+#define MODE_OFFSET 4092u
+#define GENERIC_MODE 0x33475249u
+_Static_assert(sizeof(Header)+sizeof(Wave) <= MODE_OFFSET, "mode overlaps scene");
 static bool online;
 static unsigned sector(unsigned index, unsigned copy) { return (index * 2 + copy) * 4096; }
 static uint32_t crc(uint32_t c, const void *data, unsigned size) {
@@ -62,6 +69,14 @@ static bool write_record(unsigned id, unsigned owner, const void *p, unsigned n)
     if (!nor_erase(a) || !nor_write(a, &h, sizeof h) || (n && !nor_write(a + sizeof h, p, n)) ||
         checksum(a, h) != h.crc)
         return false;
+    if (id && n) {
+        uint32_t tag = GENERIC_MODE;
+        if (!nor_write(a + MODE_OFFSET, &tag, sizeof tag))
+            return false;
+        nor_read(a + MODE_OFFSET, &tag, sizeof tag);
+        if (tag != GENERIC_MODE)
+            return false;
+    }
     uint32_t commit = COMMIT;
     return nor_write(a + offsetof(Header, valid), &commit, 4) && header(a, &old);
 }
@@ -85,13 +100,22 @@ unsigned scene_owner(unsigned s) {
     return s < SLOTS && latest(s + 1, &h) >= 0 && h.len ? h.owner : 0;
 }
 bool scene_read(unsigned s, unsigned owner, Wave *w) {
+    return scene_read_mode(s, owner, w, NULL);
+}
+bool scene_read_mode(unsigned s, unsigned owner, Wave *w, bool *generic) {
     Header h;
     if (s >= SLOTS)
         return false;
     int k = latest(s + 1, &h);
     if (k < 0 || h.owner != owner || h.len < 6)
         return false;
-    nor_read(sector(s + 1, k) + sizeof h, w, h.len);
+    unsigned a = sector(s + 1, k);
+    if (generic) {
+        uint32_t tag;
+        nor_read(a + MODE_OFFSET, &tag, sizeof tag);
+        *generic = tag == GENERIC_MODE;
+    }
+    nor_read(a + sizeof h, w, h.len);
     return w->n <= MAX_EDGES && (w->n & 1) && h.len == 4 + 2 * w->n && w->hz >= 28000 &&
            w->hz <= 60000;
 }

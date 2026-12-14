@@ -9,6 +9,7 @@ typedef struct {
 bool store_init(void);
 bool config_load(Config *c);
 bool config_save(const Config *c);
+bool scene_read_mode(unsigned slot, unsigned owner, Wave *w, bool *generic);
 bool scene_read(unsigned slot, unsigned owner, Wave *w);
 bool scene_save(unsigned slot, unsigned owner, const Wave *w);
 bool scene_delete(unsigned slot, unsigned owner);

@@ -49,16 +49,22 @@ int main(void) {
         assert(scene_read(i, 17, &r) && r.n == 1023 && r.ticks[1] == i);
         assert(!scene_read(i, 23, &r));
     }
+    bool generic = false;
+    assert(scene_read_mode(0,17,&r,&generic) && generic);
+    /* SW1 sector: no format tag. Legacy data and header CRC unchanged. */
+    memset(mem + 8192 + 4092, 255, 4);
+    assert(scene_read_mode(0,17,&r,&generic) && !generic);
     memcpy(backup, mem + 8192, 8192);
     unsigned cuts = 0;
-    for (int i = 0; i <= 6180; i++) {
+    for (int i = 0; i <= 6184; i++) {
         memcpy(mem + 8192, backup, 8192);
         budget = i;
         bool ok = scene_save(0, 17, &b);
-        assert(scene_read(0, 17, &r));
+        assert(scene_read_mode(0,17,&r,&generic) && generic == ok);
         assert(r.ticks[0] == (ok ? 200 : 100));
         cuts++;
     }
+    assert(generic);
     budget = -1;
     assert(scene_delete(0, 17));
     assert(!scene_read(0, 17, &r));

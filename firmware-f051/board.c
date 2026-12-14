@@ -14,7 +14,17 @@ static void fault(void) {
    A released key is queued even while the foreground sends a long IR frame. */
 static volatile uint8_t key_queue[16], head, tail;
 static volatile bool scan_enabled, any_down, multi;
+static volatile bool wake_armed, wake_requested;
+static bool discard_release;
 static unsigned last_mask, stable_mask, debounce, hold;
+static void wake_on_key(unsigned mask) {
+    if (mask && wake_armed) {
+        /* Keep suppressing this press after the UI turns the display on. */
+        discard_release = true;
+        wake_armed = false;
+        wake_requested = true;
+    }
+}
 static void tick(void) {
     if (!scan_enabled)
         return;
@@ -29,8 +39,9 @@ static void tick(void) {
         debounce++;
     if (stable_mask && hold < 1000)
         hold++;
-    if (debounce == 20 && stable_mask != mask) {
-        if (!mask && stable_mask && !multi) {
+    if (debounce == 20) {
+        wake_on_key(mask);
+        if (!mask && stable_mask && !multi && !discard_release) {
             unsigned k = 0;
             while (!(stable_mask & (1u << k)))
                 k++;
@@ -44,8 +55,10 @@ static void tick(void) {
         if (!stable_mask && mask)
             hold = 0;
         stable_mask = mask;
-        if (!mask)
+        if (!mask) {
             multi = false;
+            discard_release = false;
+        }
     }
 }
 int key_event(void) {
@@ -56,6 +69,12 @@ int key_event(void) {
     return k;
 }
 bool key_busy(void) { return any_down || stable_mask || head != tail; }
+void key_set_sleep(bool asleep) {
+    wake_armed = asleep;
+    if (!asleep)
+        wake_requested = false;
+}
+bool key_wake_requested(void) { return wake_requested; }
 static void start_scan(void) { scan_enabled = true; }
 
 __attribute__((used, section("RESET"), aligned(256)))
@@ -147,6 +166,10 @@ void idle_tick(void) { __WFI(); }
 void idle_stop(void) {
     const unsigned row_mask = BIT(0) | BIT(2) | BIT(3) | BIT(6);
     scan_enabled = false;
+    if (wake_requested) {
+        start_scan();
+        return;
+    }
     SysTick->CTRL = 0;
     for (unsigned i = 0; i < 4; i++) {
         unsigned r = rows[i];
@@ -177,6 +200,7 @@ void idle_stop(void) {
         output(GPIOA, rows[i], 1);
     }
     last_mask = stable_mask = keys();
+    wake_on_key(last_mask);
     any_down = !!last_mask;
     multi = !!(last_mask & (last_mask - 1));
     hold = debounce = 0;
@@ -420,7 +444,18 @@ void replay(const Wave *w) {
     tx_end();
 }
 static volatile uint16_t samples[128];
-int capture(Wave *w) {
+
+#include "ir_edge.h"
+
+int capture(Wave *w, IrTrace *trace) {
+    if (trace) {
+        trace->first_sample = 0;
+        trace->count = 0;
+        trace->mark_threshold = 0;
+        trace->space_threshold = 0;
+        trace->adjusted_marks = 0;
+        trace->max_shift_ticks = 0;
+    }
     tx_end();
     set(GPIOB, 2, 1);
     waitus(450000);
@@ -465,6 +500,12 @@ int capture(Wave *w) {
         status = -4;
         goto done;
     }
+    const unsigned space_threshold = threshold - base;
+    const unsigned mark_threshold = space_threshold * 3 / 2;
+    if (trace) {
+        trace->space_threshold = space_threshold;
+        trace->mark_threshold = mark_threshold;
+    }
     /* 48 MHz / 318 = 150943 samples/s. Four samples span one 38 kHz period. */
     RCC->AHBENR |= RCC_AHBENR_DMA1EN;
     RCC->APB1ENR |= RCC_APB1ENR_TIM3EN;
@@ -486,6 +527,10 @@ int capture(Wave *w) {
     ADC1->CR |= ADC_CR_ADSTART;
     TIM3->CR1 = 1;
     unsigned pos = 0, edge = 0, streak = 0, cycles = 0, period_samples = 0, prev_cross = 0;
+    const unsigned end_silence_samples = 30189; /* About 200 ms at 48 MHz / 318. */
+    static uint16_t history[IR_EDGE_HISTORY];
+    uint16_t rise[4];
+    unsigned mark_shift = 0;
     bool active = false, high = false;
     started = micros();
     while (micros() - started < 15000000) {
@@ -498,9 +543,9 @@ int capture(Wave *w) {
             continue;
         unsigned offset = flag == 4 ? 0 : 64;
         DMA1->IFCR = flag;
-        for (unsigned i = 0; i < 64; i += 4, pos += 4) {
+        for (unsigned i = 0; i < 64; i += IR_WINDOW_SAMPLES, pos += IR_WINDOW_SAMPLES) {
             unsigned lo = 4095, hi = 0;
-            for (unsigned j = 0; j < 4; j++) {
+            for (unsigned j = 0; j < IR_WINDOW_SAMPLES; j++) {
                 unsigned v = samples[offset + i + j];
                 if (v < lo)
                     lo = v;
@@ -517,11 +562,15 @@ int capture(Wave *w) {
                 } else if (v < base)
                     high = false;
             }
-            bool mark = hi - lo > (active ? threshold - base : (threshold - base) * 3 / 2);
+            const unsigned amplitude = hi - lo;
+            history[(pos / IR_WINDOW_SAMPLES) % IR_EDGE_HISTORY] = amplitude;
+            const bool was_mark = active;
+            const bool mark = amplitude > (was_mark ? space_threshold : mark_threshold);
+            bool edge_confirmed = false;
             if (mark == active)
                 streak = 0;
             else if (++streak >= 3) {
-                unsigned t = pos - 8;
+                unsigned t = pos - 2 * IR_WINDOW_SAMPLES;
                 streak = 0;
                 if (active || w->n) {
                     unsigned width = t - edge;
@@ -529,12 +578,35 @@ int capture(Wave *w) {
                         status = -2;
                         goto done;
                     }
-                    w->ticks[w->n++] = (width * 53 + 16) / 32;
+                    if (was_mark) {
+                        mark_shift = mark_shift_ticks(history, rise, t / IR_WINDOW_SAMPLES,
+                                                      width / IR_WINDOW_SAMPLES, space_threshold);
+                        if (trace && mark_shift) {
+                            trace->adjusted_marks++;
+                            if (mark_shift > trace->max_shift_ticks)
+                                trace->max_shift_ticks = mark_shift;
+                        }
+                    }
+                    /* Move only the stored falling edge; frame detection uses the raw edge. */
+                    unsigned ticks = ir_ticks_from_samples(width);
+                    w->ticks[w->n++] = was_mark ? ticks - mark_shift : ticks + mark_shift;
+                }
+                if (mark) {
+                    unsigned first = t / IR_WINDOW_SAMPLES;
+                    for (unsigned k = 0; k < 4; ++k)
+                        rise[k] = span_at(history,first+k-1);
                 }
                 edge = t;
                 active = mark;
+                edge_confirmed = true;
             }
-            if (!active && w->n && pos - edge > 24000) {
+            /* Skip the first mark and space to trace several following data edges. */
+            if (trace && w->n >= 2 && trace->count < IR_TRACE_WINDOWS) {
+                if (!trace->count)
+                    trace->first_sample = pos;
+                trace->windows[trace->count++] = (IrTraceWindow){lo, hi, was_mark, edge_confirmed};
+            }
+            if (!active && w->n && pos - edge > end_silence_samples) {
                 if (w->n < 15 || period_samples < 30) {
                     status = -3;
                     goto done;

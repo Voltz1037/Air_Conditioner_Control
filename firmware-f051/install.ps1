@@ -1,4 +1,4 @@
-param([string]$Port='COM3',[string]$OpenOCD='openocd',[string]$Image=(Join-Path $PSScriptRoot 'build/remote.bin'))
+﻿param([string]$Port='COM5',[string]$OpenOCD='openocd',[string]$Image=(Join-Path $PSScriptRoot 'build/remote.bin'))
 $ErrorActionPreference='Stop'
 $bytes=[IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $Image).Path)
 if ($bytes.Length -gt 65536 -or [BitConverter]::ToUInt32($bytes,0) -ne 0x20002000) {throw 'Invalid F051 image'}
@@ -20,7 +20,7 @@ try {
  $serial.Write('V');Start-Sleep -Milliseconds 180
  $result=$serial.ReadExisting()
  $result | Set-Content -Encoding utf8 boot.log
- if($result -notmatch 'AC-F051/1\.3 dev=' -or $result -notmatch 'JEDEC=C84014'){throw "Boot check failed: $result"}
+ if($result -notmatch 'AC-F051/1\.3-IR3 dev=' -or $result -notmatch 'JEDEC=C84014'){throw "Boot check failed: $result"}
  $serial.Write('N');$result
  "Verified image and application. Logs in $work"
 } finally {$serial.Dispose();Pop-Location}

@@ -1,5 +1,11 @@
-import os, pathlib, re, subprocess, concurrent.futures, sys
+import argparse
+import os, re, subprocess, concurrent.futures
 from pathlib import Path
+
+parser = argparse.ArgumentParser(description='Build the STM32F051 remote firmware.')
+parser.add_argument('--generate-only', action='store_true',
+                    help='Generate protocol C++ sources for the Keil project.')
+args = parser.parse_args()
 os.chdir(Path(__file__).resolve().parent)
 lib=Path(os.getenv('IRREMOTE_SRC','../deps/irremote/src')).resolve()
 out=Path('build'); out.mkdir(exist_ok=True)
@@ -18,7 +24,10 @@ def methods(source,regex):
                 found.append(source[match.start():match.end()+token.end()]);break
     return found
 def emit(name,data):
-    target=out/(name+'.cpp');target.write_text(data,encoding='utf-8');return target
+    target = out / (name + '.cpp')
+    if not target.exists() or target.read_text(encoding='utf-8') != data:
+        target.write_text(data, encoding='utf-8')
+    return target
 files=[]
 brands='Haier Gree Midea Coolix Tcl Kelvinator Daikin Panasonic Electra Kelon'.split()
 headers=''.join('#include "ir_'+b+'.h"\n' for b in brands)
@@ -45,6 +54,10 @@ receiver+='IRrecv::IRrecv(uint16_t,uint16_t,uint8_t,bool):irparams_save(nullptr)
 files.append(emit('receiver',receiver+'\n'.join(rx).replace('MS_TO_USEC(params.timeout)','125000UL')+'\n'+Path('identify.inc').read_text()))
 mits=src('ir_Mitsubishi')
 files.append(emit('tcl_decode',mits[:mits.index('// Constants')]+ '\n'.join(re.findall(r'^const uint[^;{]+;',mits,re.M))+'\n'+ '\n'.join(methods(mits,r'bool IRrecv::decodeMitsubishi112'))))
+if args.generate_only:
+    print('IR protocol sources ready')
+    raise SystemExit(0)
+
 flags=['-DDECODE_MITSUBISHI112=1','--target=arm-arm-none-eabi','-mcpu=cortex-m0','-mthumb','-Oz','-ffunction-sections','-fdata-sections','-I.','-I'+str(lib),'-I'+str(cmsis/'cmsis-device/Include'),'-I'+str(cmsis/'cmsis-core/CMSIS/Core/Include'),'-D_IR_ENABLE_DEFAULT_=false']+['-DSEND_'+i+'=1' for i in protocols]+['-DDECODE_'+i+'=1' for i in protocols if i!='COOLIX48']
 def compile(f):
     obj=out/(f.stem+'.o')

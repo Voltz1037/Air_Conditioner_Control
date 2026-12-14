@@ -1,5 +1,6 @@
 #include "store.h"
 #include "catalog.h"
+#include "skyworth_replay.h"
 #include <string.h>
 #include <stdio.h>
 #include "glyphs.h"
@@ -11,10 +12,8 @@ enum Page {
     OPTIONS,
     SCENES,
     RECORD,
-    REPEAT,
-    TRY,
-    CONFIRM_SAVE,
-    DELETE_SCENE,
+    TRY = 8,           /* Preserve page numbers reported over UART. */
+    DELETE_SCENE = 10,
     DELETE_DEVICE,
     TIMERS,
     PROFILES
@@ -23,11 +22,20 @@ extern Device decoded_state;
 extern int identify(const Wave *, Wave *);
 static int recognized = -1;
 static enum Page page;
+static struct {
+    enum Page page;
+    unsigned index;
+} parents[4]; /* HOME -> MAIN -> DEVICES -> BRANDS -> PROFILES */
+static unsigned parent_count;
 static Config cfg;
-static Wave wave, second;
+static Wave wave;
+static union {
+    Wave decoded;
+    IrTrace trace;
+} scratch;
 static unsigned index_, slot, target, option, timer_choice, owner_device;
 static uint32_t timer_left, last_action;
-static bool timer_on, powered, debug, dirty;
+static bool timer_on, powered, debug, dirty, trace_armed, temporary;
 static const char *notice;
 static unsigned notice_at;
 static const char *const profiles[PROFILE_COUNT] = {
@@ -88,14 +96,33 @@ static void transmit(Device d, Device old) {
     tx_end();
     message("已发射");
 }
-static void go(enum Page p) {
+static void show_page(enum Page p, unsigned selection) {
     page = p;
-    index_ = 0;
+    index_ = selection;
     notice = 0;
     dirty = true;
 }
+static void go(enum Page p) {
+    if (p == HOME)
+        parent_count = 0;
+    else {
+        if (parent_count == sizeof parents / sizeof parents[0])
+            return;
+        parents[parent_count].page = page;
+        parents[parent_count].index = index_;
+        parent_count++;
+    }
+    show_page(p, 0);
+}
+static void go_back(void) {
+    if (parent_count) {
+        parent_count--;
+        show_page(parents[parent_count].page, parents[parent_count].index);
+    }
+}
 static void activate(void) {
     if (!powered) {
+        key_set_sleep(false);
         panel_on();
         powered = true;
         dirty = true;
@@ -241,10 +268,6 @@ static void draw(void) {
                                                           : "空槽");
         strcpy(c, page == RECORD ? "确认开始学习" : page == SCENES ? "确认回放" : "确认选择");
         break;
-    case REPEAT:
-        strcpy(a, "第二次学习");
-        strcpy(b, "确认后再发同一指令");
-        break;
     case TRY:
         strcpy(a, recognized >= 0 ? profiles[recognized] : "原始波形");
         snprintf(b, sizeof b, "%u Hz  %u段", wave.hz, wave.n);
@@ -253,10 +276,7 @@ static void draw(void) {
                      decoded_state.temp);
         else
             strcpy(c, "对准空调 确认试发");
-        break;
-    case CONFIRM_SAVE:
-        strcpy(a, "确认保存场景");
-        strcpy(b, "将替换所选槽");
+        d = temporary ? "RAM TEST" : "场景已保存";
         break;
     case DELETE_DEVICE:
         strcpy(a, "确认删除设备");
@@ -292,24 +312,123 @@ static unsigned nextopt(unsigned p, unsigned from, int step) {
     } while (!(capabilities[p] & (1u << from)));
     return from;
 }
-static bool comparable(const Wave *a, const Wave *b) {
-    if (a->n != b->n || a->hz + 1800 < b->hz || b->hz + 1800 < a->hz)
-        return false;
-    for (unsigned i = 0; i < a->n; i++) {
-        unsigned x = a->ticks[i], y = b->ticks[i], diff = x > y ? x - y : y - x;
-        if (diff > 18 + (x + y) / 9)
-            return false;
+static void report_capture(const Wave *w, int result) {
+    char text[140];
+    if (result) {
+        snprintf(text, sizeof text, "IRLEARN result=%d\r\n", result);
+        uart(text);
+        return;
     }
-    return true;
+    const unsigned split_us = 30000, report_us = 5000;
+    unsigned groups = 1, gaps = 0, longest = 0;
+    for (unsigned i = 1; i < w->n; i += 2) {
+        unsigned us = 4u * w->ticks[i];
+        if (us > longest)
+            longest = us;
+        gaps += us >= report_us;
+        groups += us >= split_us;
+    }
+    snprintf(text, sizeof text,
+             "IRLEARN result=0 hz=%u segments=%u groups_est=%u split_us=%u gaps=%u max_gap_us=%u\r\n",
+             (unsigned)w->hz, (unsigned)w->n, groups, split_us, gaps, longest);
+    uart(text);
+    for (unsigned i = 1; i < w->n; i += 2) {
+        unsigned us = 4u * w->ticks[i];
+        if (us >= report_us) {
+            snprintf(text, sizeof text, "IRGAP segment=%u us=%u\r\n", i + 1, us);
+            uart(text);
+        }
+    }
+    uart("IRLEARN END\r\n");
 }
-static void learn(bool verify) {
-    line(0, verify ? "再发同一状态" : "请发原遥控指令");
+static void report_trace(unsigned number, int result, const IrTrace *trace) {
+    char text[144];
+    unsigned rail_windows = 0;
+    for (unsigned i = 0; i < trace->count; i++)
+        rail_windows += trace->windows[i].low == 0 || trace->windows[i].high == 4095;
+    snprintf(text, sizeof text,
+             "IRTRACE slot=%02u result=%d windows=%u sample_ns=%u window_samples=%u mark_gate=%u space_gate=%u rail_windows=%u\r\n",
+             number, result, trace->count, (unsigned)IR_SAMPLE_NS, (unsigned)IR_WINDOW_SAMPLES,
+             trace->mark_threshold, trace->space_threshold, rail_windows);
+    uart(text);
+    snprintf(text, sizeof text, "IRADJUST adjusted=%u max_shift_us=%u\r\n", trace->adjusted_marks,
+             4u * trace->max_shift_ticks);
+    uart(text);
+    for (unsigned i = 0; i < trace->count; i++) {
+        const IrTraceWindow *window = &trace->windows[i];
+        unsigned sample = trace->first_sample + i * IR_WINDOW_SAMPLES;
+        unsigned gate = window->was_mark ? trace->space_threshold : trace->mark_threshold;
+        int edge_sample = window->edge_confirmed ? (int)sample - 2 * IR_WINDOW_SAMPLES : -1;
+        snprintf(text, sizeof text,
+                 "IRWIN sample=%u span=%u gate=%u lo=%u hi=%u was_mark=%u edge_sample=%d\r\n",
+                 sample, (unsigned)(window->high - window->low), gate, (unsigned)window->low,
+                 (unsigned)window->high, (unsigned)window->was_mark, edge_sample);
+        uart(text);
+    }
+    uart("IRTRACE END\r\n");
+}
+
+static void report_wave(unsigned number, const Wave *saved) {
+    char text[48];
+    for (unsigned first = 0; first < saved->n; first += 16) {
+        snprintf(text, sizeof text, "IRWAVE slot=%02u first=%u ticks=", number, first + 1);
+        uart(text);
+        unsigned end = first + 16;
+        if (end > saved->n)
+            end = saved->n;
+        for (unsigned i = first; i < end; i++) {
+            snprintf(text, sizeof text, "%s%u", i == first ? "" : ",", (unsigned)saved->ticks[i]);
+            uart(text);
+        }
+        uart("\r\n");
+    }
+}
+static void dump_scene(unsigned number) {
+    char text[100];
+    unsigned index = number - 1;
+    unsigned owner = scene_owner(index);
+    if (!owner || !scene_read(index, owner, &scratch.decoded)) {
+        snprintf(text, sizeof text, "IRSCENE slot=%02u result=unavailable\r\n", number);
+        uart(text);
+        return;
+    }
+
+    const Wave *saved = &scratch.decoded;
+    snprintf(text, sizeof text,
+             "IRSCENE slot=%02u result=ok owner=%u hz=%u segments=%u tick_us=4\r\n",
+             number, owner, (unsigned)saved->hz, (unsigned)saved->n);
+    uart(text);
+    report_wave(number, saved);
+}
+/* Both the immediate preview and the saved-scene path use this function.
+ * Trace reporting and identification have finished using the scratch union. */
+static void replay_scene(bool generic) {
+    /* Only pre-IR3 records use the old compatibility correction. */
+    bool timed = !generic && skyworth_timed_copy(&wave, &scratch.decoded);
+    replay(timed ? &scratch.decoded : &wave);
+    if (debug)
+        uart(generic ? "IRPLAY GENERIC\r\n" : timed ? "IRPLAY 7070 NORMALIZED\r\n" : "IRPLAY RAW\r\n");
+}
+
+static void learn(bool test_only) {
+    line(0, "请发原遥控指令");
     line(1, "原遥控对准灯头");
     line(2, "等待十五秒");
     line(3, "");
-    int r = capture(verify ? &second : &wave);
+    IrTrace *trace = (trace_armed || test_only) ? &scratch.trace : NULL;
+    trace_armed = false;
+    int r = capture(&wave, trace);
+    if (debug || trace)
+        report_capture(&wave, r);
+    if (trace) {
+        if (!r)
+            report_wave(test_only ? 0 : slot + 1, &wave);
+        report_trace(test_only ? 0 : slot + 1, r, trace);
+    }
     last_action = micros();
     dirty = true;
+    if (r == -5)
+        return;
     if (r) {
         message(r == -6   ? "未收到 请重试"
                 : r == -2 ? "信号溢出"
@@ -317,14 +436,15 @@ static void learn(bool verify) {
                           : "波形无效");
         return;
     }
-    if (verify && !comparable(&wave, &second)) {
-        go(RECORD);
-        message("两次不同 请重学");
+    if (!test_only && !scene_save(slot, cfg.identity[cfg.current], &wave)) {
+        message("保存失败");
         return;
     }
-    if (verify)
-        recognized = identify(&wave, &second);
-    go(verify ? TRY : REPEAT);
+    temporary = test_only;
+    recognized = identify(&wave, &scratch.decoded);
+    go(TRY);
+    if (!test_only)
+        message("场景已保存");
 }
 static void brand_save(unsigned id) {
     bool fresh = !cfg.dev[target].valid || cfg.dev[target].proto != id;
@@ -355,13 +475,8 @@ static void key(unsigned k, bool held) {
         persist();
         return;
     }
-    if (k == LEARN && page == PROFILES) {
-        go(BRANDS);
-        index_ = brand_index;
-        return;
-    }
     if (k == LEARN && page != HOME) {
-        go(HOME);
+        go_back();
         confirm_delete = false;
         return;
     }
@@ -557,30 +672,17 @@ static void key(unsigned k, bool held) {
             }
             break;
         }
-        if (scene_read(slot, cfg.identity[cfg.current], &wave)) {
-            replay(&wave);
+        bool generic;
+        if (scene_read_mode(slot, cfg.identity[cfg.current], &wave, &generic)) {
+            replay_scene(generic);
             message("场景已发射");
         } else
             message("无本设备场景");
         break;
-    case REPEAT:
-        if (k == OK)
-            learn(true);
-        break;
     case TRY:
         if (k == OK) {
-            replay(&wave);
-            go(CONFIRM_SAVE);
-            message("空调响应后确认");
-        }
-        break;
-    case CONFIRM_SAVE:
-        if (k == OK) {
-            if (scene_save(slot, cfg.identity[cfg.current], &wave)) {
-                go(HOME);
-                message("场景已保存");
-            } else
-                message("保存失败");
+            replay_scene(true);
+            message("场景已发射");
         }
         break;
     case DELETE_DEVICE:
@@ -643,7 +745,7 @@ static void status(void) {
     char buf[145];
     Device d = *device();
     snprintf(buf, sizeof buf,
-             "AC-F051/1.3 dev=%u protocol=%u power=%u temp=%u mode=%u fan=%u swing=%u sleep=%u "
+             "AC-F051/1.3-IR3 dev=%u protocol=%u power=%u temp=%u mode=%u fan=%u swing=%u sleep=%u "
              "page=%u slots=64 last_edges=%u hz=%u\r\n",
              cfg.current + 1, d.proto, d.on, d.temp, d.mode, d.fan, d.swing, d.sleep, page, wave.n,
              wave.hz);
@@ -672,7 +774,7 @@ int main(void) {
         persist();
         message("掉电定时已取消");
     }
-    uart("AC-F051/1.3 READY\r\n");
+    uart("AC-F051/1.3-IR3 READY\r\n");
     status();
     last_action = micros();
     unsigned prior = micros(), remainder = 0, display_min = 0;
@@ -700,6 +802,8 @@ int main(void) {
                 display_min = m;
             }
         }
+        if (!powered && key_wake_requested())
+            activate();
         int event = key_event();
         if (event >= 0)
             key(event & 15, (event & 16) != 0);
@@ -718,10 +822,21 @@ int main(void) {
             } else if (command == 'N') {
                 debug = false;
                 uart("AUTO SLEEP\r\n");
+            } else if (command == 'G' && debug && page == HOME && !timer_left) {
+                uart("IRTEST RAM\r\n");
+                learn(true);
+            } else if (command == 'T') {
+                trace_armed = true;
+                uart("IRTRACE ARMED\r\n");
             } else if (command == 'V') {
                 char id[48];
                 snprintf(id, sizeof id, "JEDEC=%06X owner=%u\r\n", nor_id(), scene_owner(slot));
                 uart(id);
+            } else if (command == 'W') {
+                dump_scene(3);
+                for (unsigned number = 5; number <= 10; number++)
+                    dump_scene(number);
+                uart("IRSCENE END\r\n");
             } else if (command == 'K')
                 key(OK, true);
             else if (command >= 'a' && command <= 'l')
@@ -741,13 +856,13 @@ int main(void) {
                 continue;
             }
             if (powered) {
+                key_set_sleep(true);
                 panel_off();
                 powered = false;
             }
             if (!timer_left) {
                 idle_stop();
                 activate();
-                dirty = true;
             } else
                 idle_tick();
         } else

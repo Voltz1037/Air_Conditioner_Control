@@ -1,0 +1,35 @@
+IRLEARN result=0 hz=37789 segments=103 groups_est=7 split_us=30000 gaps=6 max_gap_us=96132
+IRTRACE slot=00 result=0 windows=192 sample_ns=6625 window_samples=4 mark_gate=201 space_gate=134 rail_windows=58
+IRADJUST adjusted=52 max_shift_us=168
+IRWIN sample=1913524 span=22 gate=201 lo=2070 hi=2092 was_mark=0 edge_sample=-1
+IRWIN sample=1913528 span=3331 gate=201 lo=764 hi=4095 was_mark=0 edge_sample=-1
+IRWIN sample=1913532 span=4075 gate=201 lo=12 hi=4087 was_mark=0 edge_sample=-1
+IRWIN sample=1913536 span=4095 gate=201 lo=0 hi=4095 was_mark=0 edge_sample=1913528
+IRWIN sample=1913540 span=4092 gate=134 lo=0 hi=4092 was_mark=1 edge_sample=-1
+IRWIN sample=1913544 span=4088 gate=134 lo=7 hi=4095 was_mark=1 edge_sample=-1
+IRWIN sample=1913548 span=4088 gate=134 lo=0 hi=4088 was_mark=1 edge_sample=-1
+IRWIN sample=1913552 span=4091 gate=134 lo=0 hi=4091 was_mark=1 edge_sample=-1
+IRWIN sample=1913556 span=4073 gate=134 lo=0 hi=4073 was_mark=1 edge_sample=-1
+IRWIN sample=1913560 span=4073 gate=134 lo=0 hi=4073 was_mark=1 edge_sample=-1
+IRWIN sample=1913564 span=4079 gate=134 lo=0 hi=4079 was_mark=1 edge_sample=-1
+IRWIN sample=1913568 span=4087 gate=134 lo=0 hi=4087 was_mark=1 edge_sample=-1
+IRWIN sample=1913572 span=4069 gate=134 lo=0 hi=4069 was_mark=1 edge_sample=-1
+IRWIN sample=1913576 span=4087 gate=134 lo=8 hi=4095 was_mark=1 edge_sample=-1
+IRWIN sample=1913580 span=4084 gate=134 lo=10 hi=4094 was_mark=1 edge_sample=-1
+IRWIN sample=1913584 span=4075 gate=134 lo=0 hi=4075 was_mark=1 edge_sample=-1
+IRWIN sample=1913588 span=4087 gate=134 lo=0 hi=4087 was_mark=1 edge_sample=-1
+IRWIN sample=1913592 span=4095 gate=134 lo=0 hi=4095 was_mark=1 edge_sample=-1
+IRWIN sample=1913596 span=4080 gate=134 lo=7 hi=4087 was_mark=1 edge_sample=-1
+IRWIN sample=1913600 span=4080 gate=134 lo=8 hi=4088 was_mark=1 edge_sample=-1
+IRWIN sample=1913604 span=4088 gate=134 lo=7 hi=4095 was_mark=1 edge_sample=-1
+IRWIN sample=1913608 span=4090 gate=134 lo=0 hi=4090 was_mark=1 edge_sample=-1
+IRWIN sample=1913612 span=4085 gate=134 lo=10 hi=4095 was_mark=1 edge_sample=-1
+IRWIN sample=1913616 span=445 gate=134 lo=1787 hi=2232 was_mark=1 edge_sample=-1
+IRWIN sample=1913620 span=82 gate=134 lo=2031 hi=2113 was_mark=1 edge_sample=-1
+IRWIN sample=1913624 span=23 gate=134 lo=2077 hi=2100 was_mark=1 edge_sample=-1
+IRWIN sample=1913628 span=564 gate=134 lo=2095 hi=2659 was_mark=1 edge_sample=-1
+IRWIN sample=1913632 span=270 gate=134 lo=2224 hi=2494 was_mark=1 edge_sample=-1
+IRWIN sample=1913636 span=134 gate=134 lo=2173 hi=2307 was_mark=1 edge_sample=-1
+IRWIN sample=1913640 span=20 gate=134 lo=2152 hi=2172 was_mark=1 edge_sample=-1
+IRWIN sample=1913644 span=55 gate=134 lo=2099 hi=2154 was_mark=1 edge_sample=1913636
+IRPLAY GENERIC
